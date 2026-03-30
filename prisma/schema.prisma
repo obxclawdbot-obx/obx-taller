@@ -1,0 +1,383 @@
+// OBX Taller — Schema de base de datos
+// SaaS de gestión integral para talleres mecánicos
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// ============================================
+// MULTI-TENANCY
+// ============================================
+
+model Tenant {
+  id        String   @id @default(cuid())
+  name      String   // Nombre del taller
+  slug      String   @unique // URL-friendly identifier
+  nif       String?  // NIF/CIF del taller
+  address   String?
+  city      String?
+  province  String?
+  postalCode String? @map("postal_code")
+  phone     String?
+  email     String?
+  logo      String?  // URL del logo
+  plan      Plan     @default(STARTER)
+  stripeCustomerId String? @map("stripe_customer_id")
+  stripeSubscriptionId String? @map("stripe_subscription_id")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  // Relations
+  users          User[]
+  customers      Customer[]
+  vehicles       Vehicle[]
+  workOrders     WorkOrder[]
+  parts          Part[]
+  suppliers      Supplier[]
+  invoices       Invoice[]
+  invoiceSeries  InvoiceSeries[]
+
+  @@map("tenants")
+}
+
+enum Plan {
+  STARTER
+  PROFESSIONAL
+  ENTERPRISE
+}
+
+// ============================================
+// USUARIOS Y AUTH
+// ============================================
+
+model User {
+  id        String   @id @default(cuid())
+  tenantId  String   @map("tenant_id")
+  email     String
+  name      String
+  password  String   // hashed
+  role      UserRole @default(MECHANIC)
+  avatar    String?
+  phone     String?
+  active    Boolean  @default(true)
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  // Relations
+  tenant     Tenant      @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  workOrders WorkOrder[] @relation("AssignedMechanic")
+
+  @@unique([tenantId, email])
+  @@index([tenantId])
+  @@map("users")
+}
+
+enum UserRole {
+  OWNER     // Dueño del taller
+  ADMIN     // Administrador
+  MECHANIC  // Operario/mecánico
+  RECEPTION // Recepción
+}
+
+// ============================================
+// CLIENTES
+// ============================================
+
+model Customer {
+  id        String   @id @default(cuid())
+  tenantId  String   @map("tenant_id")
+  name      String
+  nif       String?  // NIF/CIF del cliente
+  email     String?
+  phone     String?
+  phone2    String?  @map("phone_2")
+  address   String?
+  city      String?
+  postalCode String? @map("postal_code")
+  notes     String?
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  // Relations
+  tenant   Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  vehicles Vehicle[]
+  invoices Invoice[]
+
+  @@index([tenantId])
+  @@index([tenantId, phone])
+  @@index([tenantId, nif])
+  @@map("customers")
+}
+
+// ============================================
+// VEHÍCULOS
+// ============================================
+
+model Vehicle {
+  id           String   @id @default(cuid())
+  tenantId     String   @map("tenant_id")
+  customerId   String   @map("customer_id")
+  plate        String   // Matrícula
+  brand        String   // Marca
+  model        String   // Modelo
+  year         Int?     // Año
+  vin          String?  // Número de bastidor
+  engineType   EngineType? @map("engine_type")
+  color        String?
+  currentKm    Int?     @map("current_km")
+  lastItvDate  DateTime? @map("last_itv_date")
+  nextItvDate  DateTime? @map("next_itv_date")
+  notes        String?
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @updatedAt @map("updated_at")
+
+  // Relations
+  tenant     Tenant      @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  customer   Customer    @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  workOrders WorkOrder[]
+
+  @@unique([tenantId, plate])
+  @@index([tenantId])
+  @@index([tenantId, plate])
+  @@map("vehicles")
+}
+
+enum EngineType {
+  GASOLINE
+  DIESEL
+  HYBRID
+  ELECTRIC
+  LPG
+  CNG
+  OTHER
+}
+
+// ============================================
+// ÓRDENES DE TRABAJO
+// ============================================
+
+model WorkOrder {
+  id             String          @id @default(cuid())
+  tenantId       String          @map("tenant_id")
+  vehicleId      String          @map("vehicle_id")
+  mechanicId     String?         @map("mechanic_id")
+  orderNumber    String          @map("order_number") // Número secuencial por tenant
+  status         WorkOrderStatus @default(RECEPTION)
+  entryKm        Int?            @map("entry_km")
+  customerNotes  String?         @map("customer_notes") // Lo que dice el cliente
+  diagnosisNotes String?         @map("diagnosis_notes") // Diagnóstico del mecánico
+  internalNotes  String?         @map("internal_notes")
+  estimatedHours Float?          @map("estimated_hours")
+  actualHours    Float?          @map("actual_hours")
+  estimatedDate  DateTime?       @map("estimated_date") // Fecha estimada de entrega
+  completedAt    DateTime?       @map("completed_at")
+  deliveredAt    DateTime?       @map("delivered_at")
+  createdAt      DateTime        @default(now()) @map("created_at")
+  updatedAt      DateTime        @updatedAt @map("updated_at")
+
+  // Relations
+  tenant   Tenant          @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  vehicle  Vehicle         @relation(fields: [vehicleId], references: [id], onDelete: Cascade)
+  mechanic User?           @relation("AssignedMechanic", fields: [mechanicId], references: [id])
+  lines    WorkOrderLine[]
+  photos   Photo[]
+  invoices Invoice[]
+
+  @@unique([tenantId, orderNumber])
+  @@index([tenantId])
+  @@index([tenantId, status])
+  @@map("work_orders")
+}
+
+enum WorkOrderStatus {
+  RECEPTION          // Recepción
+  DIAGNOSIS          // En diagnóstico
+  PENDING_APPROVAL   // Pendiente aprobación presupuesto
+  IN_PROGRESS        // En reparación
+  PENDING_PARTS      // Esperando recambios
+  COMPLETED          // Terminado
+  DELIVERED          // Entregado al cliente
+  CANCELLED          // Cancelada
+}
+
+model WorkOrderLine {
+  id          String        @id @default(cuid())
+  workOrderId String        @map("work_order_id")
+  type        LineType
+  description String
+  quantity    Float         @default(1)
+  unitPrice   Float         @map("unit_price")
+  discount    Float         @default(0) // Porcentaje
+  vatRate     Float         @default(21) @map("vat_rate") // IVA %
+  partId      String?       @map("part_id") // Si es recambio, referencia al catálogo
+  createdAt   DateTime      @default(now()) @map("created_at")
+  updatedAt   DateTime      @updatedAt @map("updated_at")
+
+  // Relations
+  workOrder WorkOrder @relation(fields: [workOrderId], references: [id], onDelete: Cascade)
+  part      Part?     @relation(fields: [partId], references: [id])
+
+  @@index([workOrderId])
+  @@map("work_order_lines")
+}
+
+enum LineType {
+  LABOR    // Mano de obra
+  PART     // Recambio/pieza
+  OTHER    // Otros (ITV, grúa, etc.)
+}
+
+// ============================================
+// FOTOS
+// ============================================
+
+model Photo {
+  id          String   @id @default(cuid())
+  workOrderId String   @map("work_order_id")
+  url         String
+  caption     String?
+  takenAt     DateTime @default(now()) @map("taken_at")
+
+  // Relations
+  workOrder WorkOrder @relation(fields: [workOrderId], references: [id], onDelete: Cascade)
+
+  @@index([workOrderId])
+  @@map("photos")
+}
+
+// ============================================
+// RECAMBIOS / INVENTARIO
+// ============================================
+
+model Part {
+  id          String   @id @default(cuid())
+  tenantId    String   @map("tenant_id")
+  reference   String   // Referencia del fabricante
+  name        String
+  description String?
+  category    String?  // Categoría (frenos, filtros, aceites...)
+  brand       String?  // Marca del recambio
+  costPrice   Float    @map("cost_price")
+  sellPrice   Float    @map("sell_price")
+  vatRate     Float    @default(21) @map("vat_rate")
+  stock       Int      @default(0)
+  minStock    Int      @default(0) @map("min_stock") // Alerta cuando stock < minStock
+  location    String?  // Ubicación en almacén
+  supplierId  String?  @map("supplier_id")
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  // Relations
+  tenant         Tenant          @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  supplier       Supplier?       @relation(fields: [supplierId], references: [id])
+  workOrderLines WorkOrderLine[]
+
+  @@unique([tenantId, reference])
+  @@index([tenantId])
+  @@index([tenantId, category])
+  @@map("parts")
+}
+
+// ============================================
+// PROVEEDORES
+// ============================================
+
+model Supplier {
+  id        String   @id @default(cuid())
+  tenantId  String   @map("tenant_id")
+  name      String
+  nif       String?
+  contact   String?  // Persona de contacto
+  phone     String?
+  email     String?
+  address   String?
+  notes     String?
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  // Relations
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  parts  Part[]
+
+  @@index([tenantId])
+  @@map("suppliers")
+}
+
+// ============================================
+// FACTURACIÓN
+// ============================================
+
+model InvoiceSeries {
+  id        String   @id @default(cuid())
+  tenantId  String   @map("tenant_id")
+  prefix    String   // Ej: "F", "R" (rectificativa)
+  name      String   // Ej: "Facturas 2026"
+  nextNumber Int     @default(1) @map("next_number")
+  year      Int
+  active    Boolean  @default(true)
+  createdAt DateTime @default(now()) @map("created_at")
+
+  // Relations
+  tenant   Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  invoices Invoice[]
+
+  @@unique([tenantId, prefix, year])
+  @@index([tenantId])
+  @@map("invoice_series")
+}
+
+model Invoice {
+  id              String        @id @default(cuid())
+  tenantId        String        @map("tenant_id")
+  customerId      String        @map("customer_id")
+  workOrderId     String?       @map("work_order_id")
+  seriesId        String        @map("series_id")
+  invoiceNumber   String        @map("invoice_number") // F-2026-0001
+  status          InvoiceStatus @default(DRAFT)
+  issueDate       DateTime      @map("issue_date")
+  dueDate         DateTime?     @map("due_date")
+  subtotal        Float         @default(0)
+  totalVat        Float         @default(0) @map("total_vat")
+  total           Float         @default(0)
+  paymentMethod   PaymentMethod? @map("payment_method")
+  paidAt          DateTime?     @map("paid_at")
+  // Verifactu
+  verifactuHash   String?       @map("verifactu_hash") // Hash encadenado
+  verifactuQr     String?       @map("verifactu_qr")   // QR code data
+  verifactuSent   Boolean       @default(false) @map("verifactu_sent")
+  previousHash    String?       @map("previous_hash")  // Hash de la factura anterior
+  pdfUrl          String?       @map("pdf_url")
+  createdAt       DateTime      @default(now()) @map("created_at")
+  updatedAt       DateTime      @updatedAt @map("updated_at")
+
+  // Relations
+  tenant    Tenant         @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  customer  Customer       @relation(fields: [customerId], references: [id])
+  workOrder WorkOrder?     @relation(fields: [workOrderId], references: [id])
+  series    InvoiceSeries  @relation(fields: [seriesId], references: [id])
+
+  @@unique([tenantId, invoiceNumber])
+  @@index([tenantId])
+  @@index([tenantId, status])
+  @@map("invoices")
+}
+
+enum InvoiceStatus {
+  DRAFT     // Borrador
+  ISSUED    // Emitida
+  PAID      // Cobrada
+  OVERDUE   // Vencida
+  CANCELLED // Anulada
+}
+
+enum PaymentMethod {
+  CASH         // Efectivo
+  CARD         // Tarjeta
+  TRANSFER     // Transferencia
+  BIZUM        // Bizum
+  FINANCING    // Financiación
+}
